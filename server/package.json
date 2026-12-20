@@ -11,8 +11,11 @@
     "jsonwebtoken": "^9.0.2",
     "bcrypt": "^5.1.1",
     "ioredis": "^5.3.2",
-    "bullmq": "^5.1.1",
     "node-fetch": "^2.7.0",
     "dotenv": "^16.3.1"
+  },
+  "scripts": {
+    "test": "node --test security-config.test.js",
+    "smoke": "bash smoke-test.sh"
   }
 }

@@ -22,7 +22,6 @@ const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
 const Redis = require('ioredis');
-const { Queue, Worker } = require('bullmq');
 const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
@@ -32,8 +31,12 @@ const dotenv = require('dotenv');
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
 const PORT = parseInt(process.env.API_PORT || '3000', 10);
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-CHANGE-ME-32chars!!!!';
-const ADMIN_PASS = process.env.ADMIN_PASSWORD || 'admin1234';
+const { getSecurityConfig, isAllowedOrigin } = require('./security-config');
+const SECURITY = getSecurityConfig(process.env);
+const JWT_SECRET = SECURITY.jwtSecret;
+const API_HOST = SECURITY.apiHost;
+const ADMIN_USERNAME = SECURITY.adminUsername;
+const ADMIN_PASSWORD = SECURITY.adminPassword;
 const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
 const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY || '';
 const CLAUDE_MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-4-20250514';
@@ -58,30 +61,27 @@ redis.connect().then(() => { redisReady = true; }).catch(() => {});
 const rcGet = async (k) => redisReady ? redis.get(k).catch(() => null) : null;
 const rcSet = async (k, v, ex) => redisReady ? redis.set(k, v, 'EX', ex).catch(() => null) : null;
 
-// BullMQ
-const ALLOWED_HOSTS = new Set(['api.binance.com', 'api.coingecko.com', 'android-review.googlesource.com']);
-const taskQueue = new Queue('tasks', {
-  connection: { host: '127.0.0.1', port: 6379 },
-  defaultJobOptions: { attempts: 3, backoff: { type: 'exponential', delay: 2000 } },
-});
-const taskWorker = new Worker('tasks', async (job) => {
-  const { url, type } = job.data;
-  if (!url) throw new Error('No URL');
-  const host = new URL(url).hostname;
-  if (!ALLOWED_HOSTS.has(host)) throw new Error(`Host not in allowlist: ${host}`);
-  const r = await fetch(url, { timeout: 12000 });
-  const result = await r.json();
-  io.emit('task_result', { id: job.id, type, result });
-  return result;
-}, { connection: { host: '127.0.0.1', port: 6379 } });
-taskWorker.on('failed', (j, e) => console.error(`[BullMQ] Job ${j?.id} failed: ${e.message}`));
+// Arbitrary URL jobs are disabled until a separately isolated egress worker exists.
 
 // Express + Socket.io
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' }, pingTimeout: 30000, pingInterval: 10000 });
+const corsOptions = {
+  origin(origin, callback) {
+    return callback(null, isAllowedOrigin(origin, SECURITY.allowedOrigins));
+  },
+};
+const io = new Server(server, {
+  cors: corsOptions,
+  // Socket.IO CORS does not protect WebSocket upgrades; enforce the Origin here too.
+  allowRequest(req, callback) {
+    callback(null, isAllowedOrigin(req.headers.origin, SECURITY.allowedOrigins));
+  },
+  pingTimeout: 30000,
+  pingInterval: 10000,
+});
 
-app.use(cors());
+app.use(cors(corsOptions));
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: '2mb' }));
 app.use(rateLimit({ windowMs: 60000, max: 400, standardHeaders: true, legacyHeaders: false }));
@@ -218,7 +218,7 @@ async function getTrends() {
   let binance = [];
   try { const raw = await rcGet('market:binance:top12'); if (raw) binance = JSON.parse(raw); } catch {}
   const trends = binance.length > 0
-    ? binance.slice(0, 10).map((a, i) => {\ const score = Math.min(99, Math.abs(a.change) * 2 + 40 + Math.random() * 20); return { id: i + 1, title: a.symbol, subtitle: `${a.change > 0 ? '+' : ''}${a.change.toFixed(2)}% 24h`, score: Math.round(score), action: score > 80 ? 'SCALE' : score > 50 ? 'USE' : 'DROP', volume: a.volume }; })
+    ? binance.slice(0, 10).map((a, i) => { const score = Math.min(99, Math.abs(a.change) * 2 + 40 + Math.random() * 20); return { id: i + 1, title: a.symbol, subtitle: `${a.change > 0 ? '+' : ''}${a.change.toFixed(2)}% 24h`, score: Math.round(score), action: score > 80 ? 'SCALE' : score > 50 ? 'USE' : 'DROP', volume: a.volume }; })
     : Array.from({ length: 10 }, (_, i) => { const score = 95 - i * 5 + (Math.random() * 10 - 5); return { id: i + 1, title: `Тренд ${i + 1}`, subtitle: 'Симуляция', score: Math.round(Math.max(10, Math.min(99, score))), action: score > 80 ? 'SCALE' : score > 50 ? 'USE' : 'DROP' }; });
   trends.sort((a, b) => b.score - a.score);
   trendCache.data = trends;
@@ -366,10 +366,8 @@ app.post('/api/webhook/simulate', auth, (req, res) => {
 });
 app.get('/api/webhook/report', auth, (req, res) => res.json(webhookIncidentReport()));
 
-app.post('/api/task', auth, async (req, res) => {
-  const { url, type } = req.body || {};
-  if (!url) return res.status(400).json({ error: 'url обязателен' });
-  try { const job = await taskQueue.add('fetch', { url, type }); res.json({ jobId: job.id, status: 'queued' }); } catch (e) { res.status(500).json({ error: e.message }); }
+app.post('/api/task', auth, (req, res) => {
+  return res.status(410).json({ error: 'URL task execution is disabled until an isolated egress worker is deployed' });
 });
 
 app.get('/api/analytics', auth, async (req, res) => {
@@ -377,13 +375,11 @@ app.get('/api/analytics', auth, async (req, res) => {
   if (redisReady) { let cursor = '0'; do { const [next, keys] = await redis.scan(cursor, 'COUNT', '100').catch(() => ['0', []]); cursor = next; cacheKeys += keys.length; } while (cursor !== '0'); }
   const plans = { free: 0, pro: 0, max: 0 };
   usersDB.users.forEach(u => { plans[u.plan] = (plans[u.plan] || 0) + 1; });
-  const [completed, failed, active] = await Promise.all([taskQueue.getJobCounts('completed').catch(() => ({})), taskQueue.getJobCounts('failed').catch(() => ({}))]);
-  res.json({ users: usersDB.users.length, plans, cache_keys: cacheKeys, core: getMetrics(), jobs: { completed, failed, active }, uptime: Math.floor(process.uptime()), webhooks: webhookIncidentReport() });
+  res.json({ users: usersDB.users.length, plans, cache_keys: cacheKeys, core: getMetrics(), jobs: { enabled: false }, uptime: Math.floor(process.uptime()), webhooks: webhookIncidentReport() });
 });
 
 app.get('/admin/stats', auth, requireRole('admin'), async (req, res) => {
-  const jobs = await taskQueue.getJobs(['completed', 'failed', 'active', 'waiting']).catch(() => []);
-  res.json({ users: usersDB.users.map(u => ({ id: u.id, username: u.username, role: u.role, plan: u.plan, actions: u.actions, earned: u.earned, expireAt: u.expireAt ? new Date(u.expireAt).toISOString() : null })), total_jobs: jobs.length, core: getMetrics(), rca: rcaDiagnose(), redis_ready: redisReady });
+  res.json({ users: usersDB.users.map(u => ({ id: u.id, username: u.username, role: u.role, plan: u.plan, actions: u.actions, earned: u.earned, expireAt: u.expireAt ? new Date(u.expireAt).toISOString() : null })), jobs_enabled: false, core: getMetrics(), rca: rcaDiagnose(), redis_ready: redisReady });
 });
 
 app.post('/admin/users/:id/plan', auth, requireRole('admin'), (req, res) => {
@@ -403,11 +399,14 @@ setInterval(() => io.emit('core_update', getMetrics()), 15000);
 setInterval(async () => { try { io.emit('trends_update', await getTrends()); } catch {} }, 120000);
 
 async function start() {
-  if (!findUser('admin')) { await createUser('admin', ADMIN_PASS, 'admin'); console.log('[Auth] Admin user created'); }
-  server.listen(PORT, '0.0.0.0', () => {
+  if (!findUser(ADMIN_USERNAME) && ADMIN_PASSWORD) {
+    await createUser(ADMIN_USERNAME, ADMIN_PASSWORD, 'admin');
+    console.log('[Auth] Admin account bootstrapped from explicit environment credentials');
+  }
+  server.listen(PORT, API_HOST, () => {
     console.log('');
     console.log('⚔  SAMURAI ULTIMATE v54 FINAL');
-    console.log(`   http://0.0.0.0:${PORT}`);
+    console.log(`   http://${API_HOST}:${PORT}`);
     console.log(`   Redis: ${redisReady ? 'connected' : 'offline'}`);
     console.log(`   Users: ${usersDB.users.length}`);
     console.log('');
