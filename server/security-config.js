@@ -1,5 +1,9 @@
 'use strict';
 
+function isAllowedOrigin(origin, allowedOrigins) {
+  return !origin || allowedOrigins.has(origin);
+}
+
 function getSecurityConfig(env = process.env) {
   const jwtSecret = String(env.JWT_SECRET || '');
   if (jwtSecret.length < 32 || /change[-_ ]?me|dev[-_ ]?secret|admin1234/i.test(jwtSecret)) {
@@ -35,4 +39,4 @@ function getSecurityConfig(env = process.env) {
   };
 }
 
-module.exports = { getSecurityConfig };
+module.exports = { getSecurityConfig, isAllowedOrigin };
