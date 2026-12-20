@@ -13,10 +13,16 @@ test('rejects short or placeholder JWT secrets', () => {
   assert.throws(() => getSecurityConfig({ JWT_SECRET: 'dev-secret-CHANGE-ME-32chars!!!!' }), /JWT_SECRET/);
 });
 
+test('rejects weak admin bootstrap passwords', () => {
+  assert.throws(() => getSecurityConfig({ JWT_SECRET: 'a'.repeat(48), ADMIN_PASSWORD: 'weak-pass' }), /ADMIN_PASSWORD/);
+});
+
 test('accepts a strong JWT secret and defaults to loopback', () => {
   const config = getSecurityConfig({ JWT_SECRET: 'a'.repeat(48) });
   assert.equal(config.apiHost, '127.0.0.1');
   assert.equal(config.jwtSecret, 'a'.repeat(48));
+  assert.equal(config.adminUsername, 'admin');
+  assert.equal(config.adminPassword, '');
 });
 
 test('parses exact CORS origins', () => {
