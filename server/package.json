@@ -14,5 +14,8 @@
     "bullmq": "^5.1.1",
     "node-fetch": "^2.7.0",
     "dotenv": "^16.3.1"
+  },
+  "scripts": {
+    "test": "node --test security-config.test.js"
   }
 }
