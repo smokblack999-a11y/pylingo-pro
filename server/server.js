@@ -35,6 +35,8 @@ const { getSecurityConfig } = require('./security-config');
 const SECURITY = getSecurityConfig(process.env);
 const JWT_SECRET = SECURITY.jwtSecret;
 const API_HOST = SECURITY.apiHost;
+const ADMIN_USERNAME = SECURITY.adminUsername;
+const ADMIN_PASSWORD = SECURITY.adminPassword;
 const REDIS_URL = process.env.REDIS_URL || 'redis://127.0.0.1:6379';
 const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY || '';
 const CLAUDE_MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-4-20250514';
@@ -390,6 +392,10 @@ setInterval(() => io.emit('core_update', getMetrics()), 15000);
 setInterval(async () => { try { io.emit('trends_update', await getTrends()); } catch {} }, 120000);
 
 async function start() {
+  if (!findUser(ADMIN_USERNAME) && ADMIN_PASSWORD) {
+    await createUser(ADMIN_USERNAME, ADMIN_PASSWORD, 'admin');
+    console.log('[Auth] Admin account bootstrapped from explicit environment credentials');
+  }
   server.listen(PORT, API_HOST, () => {
     console.log('');
     console.log('⚔  SAMURAI ULTIMATE v54 FINAL');
