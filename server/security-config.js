@@ -6,6 +6,15 @@ function getSecurityConfig(env = process.env) {
     throw new Error('JWT_SECRET must be a non-placeholder secret of at least 32 characters');
   }
 
+  const adminPassword = String(env.ADMIN_PASSWORD || '');
+  if (adminPassword && adminPassword.length < 16) {
+    throw new Error('ADMIN_PASSWORD must contain at least 16 characters when bootstrapping an admin');
+  }
+  const adminUsername = String(env.ADMIN_USERNAME || 'admin');
+  if (adminUsername.length < 3 || adminUsername.length > 64) {
+    throw new Error('ADMIN_USERNAME must contain 3 to 64 characters');
+  }
+
   const rawOrigins = String(env.CORS_ORIGINS || '');
   const allowedOrigins = new Set();
   for (const value of rawOrigins.split(',').map(x => x.trim()).filter(Boolean)) {
@@ -20,6 +29,8 @@ function getSecurityConfig(env = process.env) {
   return {
     jwtSecret,
     apiHost: String(env.API_HOST || '127.0.0.1'),
+    adminUsername,
+    adminPassword,
     allowedOrigins,
   };
 }
