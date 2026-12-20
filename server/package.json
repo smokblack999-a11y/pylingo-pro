@@ -15,6 +15,7 @@
     "dotenv": "^16.3.1"
   },
   "scripts": {
-    "test": "node --test security-config.test.js"
+    "test": "node --test security-config.test.js",
+    "smoke": "bash smoke-test.sh"
   }
 }
