@@ -36,7 +36,7 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 
-node -e "const h=require(process.argv[1]); if(h.status!=='ok') process.exit(1)" "$HEALTH_FILE"
+grep -q '"status":"ok"' "$HEALTH_FILE"
 
 ALLOWED_ORIGIN="$(curl -sS -D - -o /dev/null -H 'Origin: https://allowed.example' "http://127.0.0.1:${API_PORT}/health" | tr -d '\r' | grep -i '^access-control-allow-origin: https://allowed.example$' || true)"
 [ -n "$ALLOWED_ORIGIN" ]
