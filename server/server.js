@@ -31,7 +31,7 @@ const dotenv = require('dotenv');
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
 const PORT = parseInt(process.env.API_PORT || '3000', 10);
-const { getSecurityConfig } = require('./security-config');
+const { getSecurityConfig, isAllowedOrigin } = require('./security-config');
 const SECURITY = getSecurityConfig(process.env);
 const JWT_SECRET = SECURITY.jwtSecret;
 const API_HOST = SECURITY.apiHost;
@@ -68,11 +68,18 @@ const app = express();
 const server = http.createServer(app);
 const corsOptions = {
   origin(origin, callback) {
-    if (!origin || SECURITY.allowedOrigins.has(origin)) return callback(null, true);
-    return callback(null, false);
+    return callback(null, isAllowedOrigin(origin, SECURITY.allowedOrigins));
   },
 };
-const io = new Server(server, { cors: corsOptions, pingTimeout: 30000, pingInterval: 10000 });
+const io = new Server(server, {
+  cors: corsOptions,
+  // Socket.IO CORS does not protect WebSocket upgrades; enforce the Origin here too.
+  allowRequest(req, callback) {
+    callback(null, isAllowedOrigin(req.headers.origin, SECURITY.allowedOrigins));
+  },
+  pingTimeout: 30000,
+  pingInterval: 10000,
+});
 
 app.use(cors(corsOptions));
 app.use(helmet({ contentSecurityPolicy: false }));
