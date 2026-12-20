@@ -1,0 +1,36 @@
+name: P0 Node Server Checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/p0-node-server.yml"
+  push:
+    branches: ["security/p0-node-server-hardening-2026-12"]
+    paths:
+      - "server/**"
+      - ".github/workflows/p0-node-server.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  node-security-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check server syntax
+        run: node --check server.js
+      - name: Check security configuration syntax
+        run: node --check security-config.js
+      - name: Run security configuration tests
+        run: npm test
